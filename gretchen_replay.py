@@ -114,8 +114,21 @@ def load_targets(path):
     return targets
 
 
-def project(targets, profile):
+def _positive_finite_rate(value):
+    try:
+        rate = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("RATE must be positive and finite") from None
+    if not math.isfinite(rate) or rate <= 0:
+        raise argparse.ArgumentTypeError("RATE must be positive and finite")
+    return rate
+
+
+def project(targets, profile, max_slew=None):
     output = []
+    previous_time = 0.0
+    previous_pan = 0.0
+    previous_tilt = 0.0
     for time_s, u_px, v_px in targets:
         x = (u_px - profile["cx_px"]) / profile["fx_px"]
         y = (profile["cy_px"] - v_px) / profile["fy_px"]
@@ -127,7 +140,26 @@ def project(targets, profile):
         pan = min(profile["pan_max_deg"], max(profile["pan_min_deg"], target_pan))
         tilt = min(profile["tilt_max_deg"], max(profile["tilt_min_deg"], target_tilt))
         limited = "true" if pan != target_pan or tilt != target_tilt else "false"
-        output.append((time_s, target_pan, target_tilt, pan, tilt, limited))
+        rate_column = ()
+        if max_slew is not None:
+            max_movement = max_slew * (time_s - previous_time)
+            rate_limited_pan = min(
+                previous_pan + max_movement,
+                max(previous_pan - max_movement, pan),
+            )
+            rate_limited_tilt = min(
+                previous_tilt + max_movement,
+                max(previous_tilt - max_movement, tilt),
+            )
+            rate_limited = (
+                "true"
+                if rate_limited_pan != pan or rate_limited_tilt != tilt
+                else "false"
+            )
+            rate_column = (rate_limited,)
+            pan, tilt = rate_limited_pan, rate_limited_tilt
+            previous_time, previous_pan, previous_tilt = time_s, pan, tilt
+        output.append((time_s, target_pan, target_tilt, pan, tilt, limited, *rate_column))
     return output
 
 
@@ -135,17 +167,26 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Replay image targets as camera angles.")
     parser.add_argument("targets", help="CSV file with time_s,u_px,v_px columns")
     parser.add_argument("--profile", required=True, help="camera profile JSON file")
+    parser.add_argument(
+        "--max-slew-deg-s",
+        type=_positive_finite_rate,
+        metavar="RATE",
+        help="limit movement on each axis in degrees per second",
+    )
     args = parser.parse_args(argv)
 
     try:
         profile = load_profile(args.profile)
         targets = load_targets(args.targets)
-        rows = project(targets, profile)
+        rows = project(targets, profile, args.max_slew_deg_s)
     except ValueError as error:
         parser.error(str(error))
 
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(OUTPUT_HEADER)
+    header = OUTPUT_HEADER
+    if args.max_slew_deg_s is not None:
+        header += ("rate_limited",)
+    writer.writerow(header)
     writer.writerows(rows)
     return 0
 

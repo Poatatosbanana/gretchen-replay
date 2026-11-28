@@ -19,10 +19,15 @@ class ReplayTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
 
-    def replay(self, target_csv=TARGETS, profile=PROFILE):
+    def replay(self, target_csv=TARGETS, profile=PROFILE, *, max_slew=None):
+        command = [
+            sys.executable, "-m", "gretchen_replay", str(target_csv),
+            "--profile", str(profile),
+        ]
+        if max_slew is not None:
+            command.extend(("--max-slew-deg-s", str(max_slew)))
         return subprocess.run(
-            [sys.executable, "-m", "gretchen_replay", str(target_csv),
-             "--profile", str(profile)],
+            command,
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -103,6 +108,34 @@ class ReplayTest(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 self.assert_rejected(self.replay(profile=self.replace_profile(**changes)), message)
+
+    def test_slew_limit_applies_after_position_limits_on_both_axes(self):
+        result = self.replay(max_slew=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = list(csv.DictReader(io.StringIO(result.stdout)))
+        self.assertEqual([float(row["pan_deg"]) for row in rows], [0, 10, 0, 10, 0])
+        self.assertEqual([float(row["tilt_deg"]) for row in rows], [0, 0, 10, 20, 10])
+        self.assertEqual([row["position_limited"] for row in rows],
+                         ["false", "true", "true", "true", "true"])
+        self.assertEqual([row["rate_limited"] for row in rows],
+                         ["false", "true", "true", "true", "true"])
+        self.assertAlmostEqual(float(rows[1]["target_pan_deg"]), 45)
+
+    def test_slew_limit_starts_at_neutral_and_uses_each_elapsed_interval(self):
+        targets = self.replace_targets(
+            "time_s,u_px,v_px\n0,420,240\n0.25,420,240\n1.75,220,240\n3,220,240\n"
+        )
+        result = self.replay(targets, max_slew=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = list(csv.DictReader(io.StringIO(result.stdout)))
+        self.assertEqual([float(row["pan_deg"]) for row in rows], [0, 5, -25, -30])
+        self.assertEqual([row["rate_limited"] for row in rows],
+                         ["true", "true", "true", "false"])
+
+    def test_nonpositive_and_nonfinite_slew_limits_rejected(self):
+        for rate in ("0", "-1", "inf", "nan"):
+            with self.subTest(rate=rate):
+                self.assert_rejected(self.replay(max_slew=rate), "positive and finite")
 
 
 if __name__ == "__main__":

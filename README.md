@@ -39,12 +39,27 @@ the head needs a pose transformation. Actual motor setup requires measured
 geometry and device-specific calibration. The tool produces a CSV preview.
 [Pinhole camera model](https://docs.opencv.org/4.13.0/d9/d0c/group__calib3d.html)
 
+## Preview a slew limit
+
+Give the preview a maximum speed in degrees per second on each axis.
+
+```sh
+python -m gretchen_replay examples/targets.csv --profile examples/profile.json --max-slew-deg-s 20
+```
+
+The virtual head starts at neutral at 0 s. At each sample, each axis can
+move by at most the speed limit times the elapsed time since the previous
+sample. At 0.5 s, the 45° target hits the 30° travel limit, so the preview
+moves 10° toward it. The extra `rate_limited` column marks samples where the
+speed limit changes the preview after applying the travel limits.
+
 ## Tests
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-The tests run the CLI against known directions and limits, plus invalid
-timestamps, detections, and calibration values. The Gretchen camera and
-pan-and-tilt exercises inspired this standalone tool.
+The tests run the CLI against known directions and limits, including uneven
+sample intervals, plus invalid timestamps, detections, and calibration
+values. The Gretchen camera and pan-and-tilt exercises inspired this
+standalone tool.
