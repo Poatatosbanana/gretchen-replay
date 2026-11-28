@@ -1,0 +1,10 @@
+{
+  "fx_px": 100,
+  "fy_px": 100,
+  "cx_px": 320,
+  "cy_px": 240,
+  "pan_min_deg": -30,
+  "pan_max_deg": 30,
+  "tilt_min_deg": -20,
+  "tilt_max_deg": 20
+}
